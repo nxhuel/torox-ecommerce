@@ -38,6 +38,8 @@ export interface MercadoPagoPreference {
     picture_url?: string;
   }>;
   notification_url?: string;
+  expires?: boolean;
+  expiration_date_to?: string;
   external_reference: string;
   marketplace_owner: boolean;
 }
@@ -102,6 +104,7 @@ export class MercadoPagoService implements PaymentProvider {
     successUrl: string,
     failureUrl: string,
     pendingUrl: string,
+    expiresAt?: Date,
   ): Promise<{ preferenceId: number; initPoint: string }> {
     const preference: MercadoPagoPreference = {
       site_id: 'MLA',
@@ -140,6 +143,9 @@ export class MercadoPagoService implements PaymentProvider {
       // puede llegar a localhost (el pago se confirma al volver, ver /confirm).
       ...(this.config.get<string>('MERCADO_PAGO_WEBHOOK_URL')
         ? { notification_url: this.config.get<string>('MERCADO_PAGO_WEBHOOK_URL') as string }
+        : {}),
+      ...(expiresAt
+        ? { expires: true, expiration_date_to: expiresAt.toISOString().replace('Z', '+00:00') }
         : {}),
       external_reference: orderId,
       marketplace_owner: true,

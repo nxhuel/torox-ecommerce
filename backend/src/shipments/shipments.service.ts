@@ -10,7 +10,7 @@ import {
   PackageSpec,
   ShippingOption,
 } from './providers/shipment-provider.interface';
-import { Order, ShippingMethod, ShippingOriginSnapshot } from '../orders/entities/order.entity';
+import { Order, OrderStatus, ShippingMethod, ShippingOriginSnapshot } from '../orders/entities/order.entity';
 import { EnviaProvider, PROVINCE_MAP } from './providers/envia.provider';
 import { ProductsService } from '../products/products.service';
 import { SettingsService } from '../settings/settings.service';
@@ -225,6 +225,12 @@ export class ShipmentsService {
     return all.map((c) => c.name);
   }
 
+  private isCaba(params: { province: string; postalCode: string }): boolean {
+    if (params.province !== 'Buenos Aires') return false;
+    const postalCode = /^c?(\d{4})/i.exec((params.postalCode ?? '').trim())?.[1];
+    return !!postalCode && Number(postalCode) >= 1000 && Number(postalCode) <= 1499;
+  }
+
   private buildDestination(params: {
     province: string;
     city?: string;
@@ -243,7 +249,8 @@ export class ShipmentsService {
       street: params.address || '',
       number: params.number,
       city: params.city || '',
-      state: PROVINCE_MAP[params.province] ?? 'DF',
+      // Muchos eligen "Buenos Aires" viviendo en Capital (CP 1000 a 1499).
+      state: this.isCaba(params) ? 'DF' : (PROVINCE_MAP[params.province] ?? 'DF'),
       country: 'AR',
       postalCode: params.postalCode || '',
       branchCode: params.branchCode,
@@ -615,7 +622,8 @@ export class ShipmentsService {
       province: address.province,
       city: address.city,
       postalCode: address.postalCode,
-      address: `${address.address} ${address.number ?? ''}`.trim(),
+      // Calle y altura van separadas: Envia las une en la etiqueta.
+      address: address.address,
       number: address.number,
       name: order.customerName,
       phone: order.customerPhone,
@@ -839,6 +847,14 @@ export class ShipmentsService {
       relations: { items: true },
     });
     if (!order) throw new NotFoundException('Pedido no encontrado');
+    // La guía se cobra al generarla: nunca para un pedido sin pagar o cancelado.
+    if ([OrderStatus.PENDING_PAYMENT, OrderStatus.CANCELLED].includes(order.status)) {
+      throw new BadRequestException(
+        order.status === OrderStatus.CANCELLED
+          ? 'El pedido está cancelado: no se puede generar la guía.'
+          : 'El pedido todavía no está pagado. Aprobá el pago y la guía se genera sola.',
+      );
+    }
     let shipment: Shipment | null;
     try {
       shipment = await this.createForOrder(order);

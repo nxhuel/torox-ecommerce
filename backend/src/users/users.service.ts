@@ -1,4 +1,10 @@
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
@@ -18,6 +24,8 @@ export function normalizeEmail(email: string | null | undefined): string {
 
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     @InjectRepository(User)
     private readonly userRepo: Repository<User>,
@@ -37,6 +45,37 @@ export class UsersService {
 
   async findAll(): Promise<User[]> {
     return this.userRepo.find({ where: { role: UserRole.CUSTOMER } });
+  }
+
+  async findAllWithRoles(): Promise<User[]> {
+    return this.userRepo.find({ order: { createdAt: 'DESC' } });
+  }
+
+  /**
+   * Cambia el rol de un usuario. Nadie puede cambiar el propio: así siempre
+   * queda alguien con acceso al panel (el que está haciendo el cambio).
+   */
+  async updateRole(id: string, role: UserRole, actor: User): Promise<User> {
+    if (id === actor.id) {
+      throw new BadRequestException('No podés cambiar tu propio rol. Pedíselo a otra persona del equipo.');
+    }
+    const user = await this.findOne(id);
+    if (user.role === role) return user;
+    const previous = user.role;
+    user.role = role;
+    const saved = await this.userRepo.save(user);
+    this.logger.warn(`${actor.email} cambió el rol de ${user.email}: ${previous} → ${role}`);
+    return saved;
+  }
+
+  /** Equipo activo (admins y desarrolladores): recibe los avisos internos. */
+  async findAdmins(): Promise<User[]> {
+    return this.userRepo.find({ where: { role: In([UserRole.ADMIN, UserRole.DEVELOPER]), status: UserStatus.ACTIVE } });
+  }
+
+  /** Da de baja (o de alta) al usuario de los mails de novedades. */
+  async setAcceptsMarketing(id: string, accepts: boolean): Promise<void> {
+    await this.userRepo.update({ id }, { acceptsMarketing: accepts });
   }
 
   async findOne(id: string): Promise<User> {

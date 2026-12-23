@@ -1,17 +1,8 @@
-import { Injectable, Inject, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Not, Repository } from 'typeorm';
 import { Payment, PaymentMethod as PaymentMethodEntity, PaymentStatus } from './entities/payment.entity';
-import { PAYMENT_PROVIDER, PaymentProvider, PaymentMethod } from './providers/payment-provider.interface';
 import { MercadoPagoService } from './mercado-pago.service';
-
-export interface CreatePaymentData {
-  method: PaymentMethod;
-  cardNumber?: string;
-  cardHolder?: string;
-  cardExpiry?: string;
-  cardCvc?: string;
-}
 
 export interface CreateMercadoPagoPreferenceInput {
   orderId: string;
@@ -50,35 +41,8 @@ export class PaymentsService {
   constructor(
     @InjectRepository(Payment)
     private readonly repo: Repository<Payment>,
-    @Inject(PAYMENT_PROVIDER)
-    private readonly provider: PaymentProvider,
     private readonly mercadoPagoService: MercadoPagoService,
   ) {}
-
-  async createPayment(orderId: string, amount: number, data: CreatePaymentData): Promise<Payment> {
-    const result = await this.provider.processPayment({
-      amount,
-      method: data.method,
-      cardNumber: data.cardNumber,
-      cardHolder: data.cardHolder,
-      cardExpiry: data.cardExpiry,
-      cardCvc: data.cardCvc,
-    });
-
-    const payment = this.repo.create({
-      orderId,
-      amount,
-      method: data.method as PaymentMethodEntity,
-      status: result.status as PaymentStatus,
-      reference: result.reference,
-      message: result.message,
-      cardBrand: result.cardBrand,
-      lastFour: result.lastFour,
-      approvedAt: result.status === 'APPROVED' ? new Date() : undefined,
-    });
-
-    return this.repo.save(payment);
-  }
 
   /**
    * Crea un pago PENDING para el flujo de MercadoPago Checkout Pro.
@@ -98,15 +62,30 @@ export class PaymentsService {
     return this.repo.save(payment);
   }
 
-  async approve(id: string): Promise<Payment> {
+  /**
+   * Aprueba un pago. `fromMercadoPago` = lo confirmó Mercado Pago: en ese caso
+   * también vale si antes figuraba rechazado, porque el comprador puede fallar
+   * con una tarjeta y pagar con otra en el mismo checkout.
+   */
+  async approve(id: string, fromMercadoPago = false): Promise<Payment> {
     const payment = await this.findOne(id);
-    if (payment.status === PaymentStatus.REJECTED) {
+    if (payment.status === PaymentStatus.REJECTED && !fromMercadoPago) {
       throw new BadRequestException('Un pago rechazado no puede aprobarse');
     }
-    payment.status = PaymentStatus.APPROVED;
-    payment.approvedAt = new Date();
-    payment.message = 'Pago aprobado por el administrador.';
-    return this.repo.save(payment);
+    // En un solo paso y sólo si nadie lo aprobó antes: el webhook y la vuelta
+    // del comprador pueden llegar a la vez, y se generarían dos guías.
+    const result = await this.repo.update(
+      { id, status: Not(PaymentStatus.APPROVED) },
+      {
+        status: PaymentStatus.APPROVED,
+        approvedAt: new Date(),
+        message: fromMercadoPago
+          ? 'Pago aprobado por Mercado Pago.'
+          : 'Pago aprobado por el administrador.',
+      },
+    );
+    if (!result.affected) throw new BadRequestException('El pago ya fue aprobado');
+    return this.findOne(id);
   }
 
   async reject(id: string, reason?: string): Promise<Payment> {

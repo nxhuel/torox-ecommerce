@@ -1,4 +1,4 @@
-export type UserRole = 'ADMIN' | 'CUSTOMER'
+export type UserRole = 'DEVELOPER' | 'ADMIN' | 'CUSTOMER'
 
 export interface SpecRow {
   label: string
@@ -349,6 +349,20 @@ export type NotificationType =
   | 'ORDER_STATUS'
   | 'SHIPMENT_STATUS'
   | 'SYSTEM'
+
+/** Notificación enviada a todos los clientes (historial del panel). */
+export interface Broadcast {
+  id: string
+  type: NotificationType
+  title: string
+  message: string
+  link?: string | null
+  notified: number
+  sendEmail: boolean
+  emailSent: number
+  emailFailed: number
+  createdAt: string
+}
 
 export interface Notification {
   id: string

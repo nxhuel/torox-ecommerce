@@ -70,7 +70,8 @@ export class DashboardService {
     return {
       totalSales,
       monthSales,
-      totalOrders: orders.length,
+      // Sólo los pagados: un checkout abandonado no es un pedido.
+      totalOrders: revenueOrders.length,
       pendingOrders: orders.filter((o) => o.status === OrderStatus.PENDING_PAYMENT).length,
       customersCount: users.length,
       productsCount: products.length,

@@ -1,5 +1,5 @@
 export const ORDER_STATUS_LABELS: Record<string, string> = {
-  PENDING_PAYMENT: 'Pago pendiente',
+  PENDING_PAYMENT: 'Sin pagar',
   PAYMENT_APPROVED: 'Pago aprobado',
   PROCESSING: 'En preparación',
   SHIPPED: 'Enviado',
@@ -41,6 +41,12 @@ export const PROMOTION_TYPE_LABELS: Record<string, string> = {
   FIXED_DISCOUNT: 'Descuento fijo',
   FREE_SHIPPING: 'Envío gratis',
   SPECIAL_OFFER: 'Oferta especial',
+}
+
+export const USER_ROLE_LABELS: Record<string, string> = {
+  DEVELOPER: 'Desarrollador',
+  ADMIN: 'Administrador',
+  CUSTOMER: 'Cliente',
 }
 
 export const NOTIFICATION_TYPE_LABELS: Record<string, string> = {

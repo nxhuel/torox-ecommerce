@@ -24,6 +24,8 @@ const title = computed(() => {
     '/admin/sucursales': 'Sucursales Envia',
     '/admin/clientes': 'Clientes',
     '/admin/promociones': 'Promociones',
+    '/admin/usuarios': 'Usuarios y roles',
+    '/admin/guia': 'Documentación',
     '/admin/finanzas': 'Finanzas',
     '/admin/notificaciones': 'Notificaciones',
   }

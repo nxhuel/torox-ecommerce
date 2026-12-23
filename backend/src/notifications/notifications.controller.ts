@@ -26,6 +26,13 @@ export class NotificationsController {
     return this.service.getForUser(user.id);
   }
 
+  /** Historial de lo que se les envió a los clientes. */
+  @Get('broadcasts')
+  @Roles('ADMIN')
+  broadcasts() {
+    return this.service.getBroadcasts();
+  }
+
   @Get('unread-count')
   unreadCount(@CurrentUser() user: User) {
     return this.service.unreadCount(user.id);
@@ -49,6 +56,7 @@ export class NotificationsController {
       dto.title,
       dto.message,
       dto.link,
+      dto.sendEmail === true,
     );
   }
 }

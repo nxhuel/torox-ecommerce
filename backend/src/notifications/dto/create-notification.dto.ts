@@ -1,4 +1,4 @@
-import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { NotificationType } from '../entities/notification.entity';
 
 export class CreateNotificationDto {
@@ -16,4 +16,9 @@ export class CreateNotificationDto {
   @IsOptional()
   @IsString()
   link?: string;
+
+  /** true = además del aviso en el sistema, se manda por mail. */
+  @IsOptional()
+  @IsBoolean()
+  sendEmail?: boolean;
 }

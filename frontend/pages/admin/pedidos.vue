@@ -33,7 +33,7 @@ const orders = ref<Order[]>([])
 const loading = ref(true)
 const total = ref(0)
 const search = ref('')
-const status = ref(String(route.query.status || ''))
+const status = ref(String(route.query.status || 'PAID'))
 const page = ref(1)
 const totalPages = ref(1)
 const limit = 10
@@ -45,8 +45,9 @@ const downloading = ref(false)
 const rejectReason = ref('')
 
 const statusOptions = [
-  { value: '', label: 'Todos los estados' },
-  { value: 'PENDING_PAYMENT', label: 'Pago pendiente' },
+  { value: 'PAID', label: 'Pagados' },
+  { value: 'PENDING_PAYMENT', label: 'Sin pagar' },
+  { value: 'ALL', label: 'Todos' },
   { value: 'PAYMENT_APPROVED', label: 'Pago aprobado' },
   { value: 'PROCESSING', label: 'En preparación' },
   { value: 'SHIPPED', label: 'Enviado' },
@@ -54,13 +55,25 @@ const statusOptions = [
   { value: 'CANCELLED', label: 'Cancelado' },
 ]
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  openFromQuery()
+})
+
+// Los avisos de nueva venta traen a /admin/pedidos?order=<id>.
+function openFromQuery() {
+  const id = route.query.order
+  if (typeof id === 'string' && id) {
+    openDetail(id).catch((error: any) => toast.error(error?.message || 'No se pudo abrir el pedido'))
+  }
+}
+watch(() => route.query.order, openFromQuery)
 
 async function load() {
   loading.value = true
   try {
     const result = await ordersService.all({
-      status: status.value || undefined,
+      status: status.value === 'ALL' ? undefined : status.value,
       search: search.value || undefined,
       page: page.value,
       limit,
@@ -411,7 +424,7 @@ const canDeliver = computed(() => selected.value?.status === 'SHIPPED')
                   </span>
                 </div>
                 <p class="mt-1 text-xs text-slate-400">
-                  {{ selected.shipment.carrier }} • Entrega estimada {{ dateTime(selected.shipment.estimatedDelivery) }}
+                  {{ selected.shipment.carrier }}
                 </p>
                 <p v-if="selected.shipment.originAddress" class="mt-1 text-xs text-slate-500">
                   Dejá el paquete en: {{ selected.shipment.originAddress }}
@@ -483,7 +496,10 @@ const canDeliver = computed(() => selected.value?.status === 'SHIPPED')
                   Correo elegido: <strong>{{ selected.shippingOption.carrierName }}</strong>
                   · {{ selected.shippingOption.serviceDescription || selected.shippingOption.service }}
                 </p>
-                <div v-if="selected.shippingMethod !== 'PICKUP'" class="mt-2 flex flex-wrap gap-2">
+                <p v-if="selected.status === 'PENDING_PAYMENT'" class="mt-2 text-xs text-slate-500">
+                  La guía se genera sola cuando se aprueba el pago.
+                </p>
+                <div v-else-if="selected.shippingMethod !== 'PICKUP' && selected.status !== 'CANCELLED'" class="mt-2 flex flex-wrap gap-2">
                   <button class="btn-secondary !py-1.5 !text-xs" :disabled="actionLoading" @click="generateLabel">
                     <Package class="h-3.5 w-3.5" />
                     Generar guía en Envia.com

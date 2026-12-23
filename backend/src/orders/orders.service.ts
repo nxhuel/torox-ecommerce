@@ -30,6 +30,9 @@ import { PromotionsService } from '../promotions/promotions.service';
 import { MailService } from '../mail/mail.service';
 
 
+/** Horas que tiene el comprador para pagar antes de que se cancele el pedido. */
+export const PAYMENT_WINDOW_HOURS = 24;
+
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
@@ -229,26 +232,10 @@ export class OrdersService {
     }
     await this.cartService.clearCart(cart.id);
 
-    // Process the payment. For MercadoPago Checkout Pro no se envía `payment`
-    // desde el frontend: se crea un pago PENDING que el webhook confirmará.
-    const payment = dto.payment
-      ? await this.paymentsService.createPayment(saved.id, total, dto.payment)
-      : await this.paymentsService.createPendingMercadoPago(saved.id, total);
-
-    if (payment.status === 'APPROVED') {
-      await this.handlePaymentApproved(saved.id, payment);
-    } else if (payment.status === 'REJECTED') {
-      await this.handlePaymentRejected(saved.id, payment);
-    } else {
-      await this.notificationsService.createForOrderCustomer(
-        saved,
-        NotificationType.ORDER_STATUS,
-        'Pago pendiente de confirmación',
-        `Tu pedido ${saved.orderNumber} quedó registrado. Estamos esperando la confirmación del pago de $${total.toLocaleString('es-AR')}.`,
-        `/pedidos/${saved.id}`,
-      );
-      await this.mailService.sendOrderConfirmation(saved.customerEmail, saved.orderNumber, total);
-    }
+    // Queda "sin pagar" hasta que Mercado Pago confirme. A propósito no se avisa
+    // nada todavía: el comprador puede cancelar en Mercado Pago. Los avisos
+    // salen en handlePaymentApproved.
+    await this.paymentsService.createPendingMercadoPago(saved.id, total);
 
     return this.getOrderDetail(saved.id);
   }
@@ -266,7 +253,19 @@ export class OrdersService {
       .skip((page - 1) * limit)
       .take(limit);
 
-    if (status) qb.andWhere('o.status = :status', { status });
+    if (status === 'PAID') {
+      // Pedidos con el pago confirmado, en cualquier etapa.
+      qb.andWhere('o.status IN (:...paid)', {
+        paid: [
+          OrderStatus.PAYMENT_APPROVED,
+          OrderStatus.PROCESSING,
+          OrderStatus.SHIPPED,
+          OrderStatus.DELIVERED,
+        ],
+      });
+    } else if (status) {
+      qb.andWhere('o.status = :status', { status });
+    }
     if (userId) qb.andWhere('o.user_id = :userId', { userId });
     if (search) {
       qb.andWhere(
@@ -309,13 +308,13 @@ export class OrdersService {
 
   async findOneForUser(id: string, user: { id: string; role: string }) {
     const order = await this.getOrderDetail(id);
-    if (user.role !== 'ADMIN' && order.userId !== user.id) {
+    if (!['ADMIN', 'DEVELOPER'].includes(user.role) && order.userId !== user.id) {
       throw new ForbiddenException('No tenés acceso a este pedido');
     }
     return order;
   }
 
-  async approvePayment(orderId: string) {
+  async approvePayment(orderId: string, fromMercadoPago = false) {
     const order = await this.getOrderDetail(orderId);
     if (order.status === OrderStatus.CANCELLED) {
       throw new BadRequestException('El pedido está cancelado');
@@ -325,7 +324,7 @@ export class OrdersService {
     if (payment.status === 'APPROVED') {
       throw new BadRequestException('El pago ya fue aprobado');
     }
-    const approved = await this.paymentsService.approve(payment.id);
+    const approved = await this.paymentsService.approve(payment.id, fromMercadoPago);
     await this.handlePaymentApproved(orderId, approved);
     return this.getOrderDetail(orderId);
   }
@@ -499,12 +498,64 @@ export class OrdersService {
 
     // Generamos la guía en Envia.com. Si la API falla, el pedido queda pagos y
     // el admin puede reintentar la generación desde el detalle del pedido.
+    let trackingNumber: string | null = null;
     try {
-      await this.shipmentsService.createForOrder(order);
+      const shipment = await this.shipmentsService.createForOrder(order);
+      trackingNumber = shipment?.trackingNumber ?? null;
     } catch (error: any) {
       this.logger.error(
         `No se pudo generar la guía de Envia para el pedido ${order.orderNumber}: ${error?.message}`,
       );
+    }
+
+    // Aviso a TOROX. Va antes que el resto para que llegue aunque falle algún
+    // paso posterior; si el mail falla sólo se registra en el log.
+    const address = order.shippingAddress;
+    await this.mailService.sendNewSaleToStore({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      customerEmail: order.customerEmail,
+      customerPhone: order.customerPhone,
+      items: order.items.map((item) => ({
+        name: item.name,
+        variantName: item.variantName,
+        quantity: item.quantity,
+        subtotal: Number(item.subtotal),
+      })),
+      subtotal: Number(order.subtotal),
+      shippingCost: Number(order.shippingCost),
+      total: Number(order.total),
+      isPickup: order.shippingMethod === ShippingMethod.PICKUP,
+      shippingAddress: address
+        ? [
+            `${address.address} ${address.number ?? ''}`.trim(),
+            address.apartment,
+            `${address.city} (CP ${address.postalCode})`,
+            address.province,
+            address.references,
+          ]
+            .filter(Boolean)
+            .join(', ')
+        : undefined,
+      carrier: order.shippingOption
+        ? `${order.shippingOption.carrierName} - ${order.shippingOption.serviceDescription ?? order.shippingOption.service}`
+        : undefined,
+      trackingNumber,
+    });
+    // El mismo aviso, en la campana del panel.
+    try {
+      await this.notificationsService.createForAdmins(
+        NotificationType.ORDER_STATUS,
+        `Nueva venta ${order.orderNumber}`,
+        `${order.customerName} compró por $${Number(order.total).toLocaleString('es-AR')}.` +
+          (trackingNumber || order.shippingMethod === ShippingMethod.PICKUP
+            ? ''
+            : ' La guía no se generó: hacelo desde el pedido.'),
+        `/admin/pedidos?order=${order.id}`,
+      );
+    } catch (error: any) {
+      this.logger.error(`No se pudo crear el aviso de venta de ${order.orderNumber}: ${error?.message}`);
     }
 
     await this.financeService.recordIncome(
@@ -521,21 +572,25 @@ export class OrdersService {
       `El pago de tu pedido ${order.orderNumber} fue aprobado por $${Number(order.total).toLocaleString('es-AR')}. ¡Ya lo estamos preparando!`,
       `/pedidos/${order.id}`,
     );
-    await this.notificationsService.createForOrderCustomer(
-      order,
-      NotificationType.SHIPMENT_STATUS,
-      'Envío generado',
-      'Tu envío fue generado y está en preparación.',
-      `/pedidos/${order.id}`,
-    );
+    // Sólo si la guía existe de verdad (puede fallar, o ser retiro en el local).
+    if (trackingNumber) {
+      await this.notificationsService.createForOrderCustomer(
+        order,
+        NotificationType.SHIPMENT_STATUS,
+        'Envío generado',
+        `Tu envío fue generado y está en preparación. Código de seguimiento: ${trackingNumber}`,
+        `/pedidos/${order.id}`,
+      );
+    }
     await this.mailService.sendPaymentApproved(order.customerEmail, order.orderNumber, order.total);
     await this.mailService.sendOrderConfirmation(order.customerEmail, order.orderNumber, order.total);
   }
 
   private async handlePaymentRejected(orderId: string, _payment: Payment, reason?: string) {
-    const order = await this.orderRepo.findOne({ where: { id: orderId } });
+    const order = await this.orderRepo.findOne({ where: { id: orderId }, relations: { items: true } });
     if (!order) throw new NotFoundException('Pedido no encontrado');
 
+    // Con los items cargados: sin ellos no se devolvía el stock.
     await this.cancelOrder(order, reason);
 
     await this.notificationsService.createForOrderCustomer(
@@ -546,6 +601,59 @@ export class OrdersService {
       `/pedidos/${order.id}`,
     );
     await this.mailService.sendPaymentRejected(order.customerEmail, order.orderNumber, reason || 'Pago no procesado');
+  }
+
+  /**
+   * Pedidos sin pagar vencidos. Se espera una hora más que el plazo del
+   * comprador, por si pagó sobre el final. La fecha la compara la base.
+   */
+  async findExpiredUnpaid(): Promise<{ id: string; orderNumber: string }[]> {
+    return this.orderRepo
+      .createQueryBuilder('o')
+      .select(['o.id', 'o.orderNumber'])
+      .where('o.status = :status', { status: OrderStatus.PENDING_PAYMENT })
+      .andWhere(`o.created_at < now() - make_interval(hours => :hours)`, {
+        hours: PAYMENT_WINDOW_HOURS + 1,
+      })
+      .orderBy('o.created_at', 'ASC')
+      .limit(50)
+      .getMany();
+  }
+
+  /** Cancela un pedido sin pagar y devuelve su stock. false = ya no estaba pendiente. */
+  async cancelUnpaid(orderId: string): Promise<boolean> {
+    const order = await this.orderRepo.findOne({ where: { id: orderId }, relations: { items: true } });
+    if (!order) return false;
+    const note = `Cancelado automáticamente: no se pagó en ${PAYMENT_WINDOW_HOURS} horas.`;
+    // Sólo si sigue pendiente: así el stock nunca se devuelve dos veces.
+    const result = await this.orderRepo.update(
+      { id: orderId, status: OrderStatus.PENDING_PAYMENT },
+      { status: OrderStatus.CANCELLED, notes: order.notes ? `${order.notes}\n${note}` : note },
+    );
+    if (!result.affected) return false;
+
+    for (const item of order.items) {
+      try {
+        await this.productsService.restoreStock(item.productId, item.quantity, item.variantId ?? undefined);
+      } catch (error: any) {
+        // Por ejemplo, si el producto se eliminó: se sigue con los demás.
+        this.logger.warn(`No se devolvió el stock de "${item.name}" (${order.orderNumber}): ${error?.message}`);
+      }
+    }
+    const payment = await this.paymentsService.findByOrder(orderId);
+    if (payment && payment.status !== 'APPROVED') await this.paymentsService.reject(payment.id, note);
+    return true;
+  }
+
+  /** Entró plata por un pedido ya cancelado: alguien tiene que resolverlo a mano. */
+  async alertPaidButCancelled(order: { id: string; orderNumber: string; customerName: string }, amount: number) {
+    this.logger.error(`Mercado Pago cobró $${amount} por el pedido cancelado ${order.orderNumber}.`);
+    await this.notificationsService.createForAdmins(
+      NotificationType.ORDER_STATUS,
+      `Pago de un pedido cancelado: ${order.orderNumber}`,
+      `${order.customerName} pagó $${amount.toLocaleString('es-AR')} por un pedido que ya estaba cancelado. Devolvele la plata desde Mercado Pago o coordiná la entrega.`,
+      `/admin/pedidos?order=${order.id}&aviso=pago-cancelado`,
+    );
   }
 
   private async cancelOrder(order: Order, reason?: string) {

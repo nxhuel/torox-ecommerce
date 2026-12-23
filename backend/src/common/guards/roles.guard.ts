@@ -14,6 +14,8 @@ export class RolesGuard implements CanActivate {
     if (!requiredRoles) return true;
 
     const { user } = context.switchToHttp().getRequest();
+    // Desarrollador y administrador tienen los mismos permisos.
+    if (user?.role === 'DEVELOPER' && requiredRoles.includes('ADMIN')) return true;
     return requiredRoles.some((role) => user?.role === role);
   }
 }

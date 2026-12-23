@@ -21,6 +21,25 @@ export interface EmailLayoutOptions {
   content: string;
 }
 
+/** Datos de una venta para el aviso interno que recibe TOROX. */
+export interface NewSaleEmailData {
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string | null;
+  items: { name: string; variantName?: string | null; quantity: number; subtotal: number }[];
+  subtotal: number;
+  shippingCost: number;
+  total: number;
+  /** true si el comprador retira en el local (sin envío). */
+  isPickup: boolean;
+  shippingAddress?: string;
+  carrier?: string;
+  /** null cuando la guía de Envia no se pudo generar. */
+  trackingNumber?: string | null;
+}
+
 @Injectable()
 export class MailService {
   private readonly resend: Resend | undefined;
@@ -29,7 +48,7 @@ export class MailService {
   private readonly logger = new Logger(MailService.name);
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = configService.get<string>('RESEND_API_KEY') || process.env.RESEND_API_KEY || 're_eghKDyoR_E6J2BGrpP1bQe2gmJ8aTv4vw';
+    const apiKey = configService.get<string>('RESEND_API_KEY') || process.env.RESEND_API_KEY || '';
     this.resend = apiKey.startsWith('re_') ? new Resend(apiKey) : undefined;
     // Resend only accepts senders from a domain verified in the account, so this
     // must be an address at torox.com.ar (not a free mailbox provider).
@@ -130,20 +149,25 @@ export class MailService {
     subject: string,
     html: string,
     text?: string,
+    options: { replyTo?: string; idempotencyKey?: string } = {},
   ): Promise<boolean> {
     if (!this.resend) {
       this.logger.warn('Resend not configured, skipping email to ' + email);
       return false;
     }
+    const replyTo = options.replyTo || this.replyTo;
     try {
-      const { data, error } = await this.resend.emails.send({
-        from: this.from,
-        to: email,
-        subject,
-        html,
-        ...(text ? { text } : {}),
-        ...(this.replyTo ? { replyTo: this.replyTo } : {}),
-      });
+      const { data, error } = await this.resend.emails.send(
+        {
+          from: this.from,
+          to: email,
+          subject,
+          html,
+          ...(text ? { text } : {}),
+          ...(replyTo ? { replyTo } : {}),
+        },
+        options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
+      );
       // The Resend SDK resolves with { data, error } instead of throwing on API
       // errors (unverified sender domain, revoked API key, ...). Ignoring the
       // error here would silently drop every mail while still reporting success.
@@ -305,10 +329,93 @@ export class MailService {
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
             <h1 style="color: #16a34a;">¡Pago aprobado!</h1>
             <p>Tu pago de <strong>$${total.toLocaleString('es-AR')}</strong> para el pedido <strong>${orderNumber}</strong> fue aprobado.</p>
-            <p>Tu pedido está siendo preparando para el envío.</p>
+            <p>Tu pedido está siendo preparado.</p>
             <p>¡Gracias por tu compra!</p>
           </div>
         `);
+  }
+
+  /**
+   * Aviso interno: le llega a TOROX (MAIL_REPLY_TO) cada vez que se aprueba el
+   * pago de una compra. Al responderlo, la respuesta va al comprador.
+   */
+  async sendNewSaleToStore(sale: NewSaleEmailData): Promise<boolean> {
+    const to = this.replyTo || 'toroxseguridad@gmail.com';
+    const money = (value: number) => `$${Number(value ?? 0).toLocaleString('es-AR')}`;
+    const itemLabel = (item: NewSaleEmailData['items'][number]) =>
+      `${item.quantity} × ${item.name}${item.variantName ? ` (${item.variantName})` : ''}`;
+
+    const guide = sale.trackingNumber
+      ? `Guía generada: ${sale.trackingNumber}`
+      : 'ATENCIÓN: la guía no se pudo generar. Generala desde el panel, en Pedidos.';
+    const delivery: string[] = sale.isPickup
+      ? ['Retira en el local']
+      : [sale.shippingAddress || 'Sin dirección', sale.carrier || 'Sin correo asignado', guide];
+    const customer = [sale.customerName, sale.customerEmail, sale.customerPhone || ''].filter(Boolean);
+    const adminUrl = `${this.baseUrl}/admin/pedidos`;
+
+    const row = (label: string, value: string, bold = false) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #e2e8f0;font-size:14px;line-height:20px;color:${SLATE_900};${bold ? 'font-weight:700;' : ''}">${this.escapeHtml(label)}</td>
+        <td align="right" style="padding:8px 0 8px 12px;border-bottom:1px solid #e2e8f0;font-size:14px;line-height:20px;color:${SLATE_900};white-space:nowrap;${bold ? 'font-weight:700;' : ''}">${this.escapeHtml(value)}</td>
+      </tr>`;
+    const block = (title: string, lines: string[]) =>
+      this.paragraph(
+        `<strong style="color:${SLATE_900};">${title}</strong><br />${lines.map((l) => this.escapeHtml(l)).join('<br />')}`,
+      );
+
+    const content = [
+      this.paragraph(
+        `Se aprobó el pago del pedido <strong style="color:${SLATE_900};">${this.escapeHtml(sale.orderNumber)}</strong>.`,
+      ),
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 24px;">
+        ${sale.items.map((item) => row(itemLabel(item), money(item.subtotal))).join('')}
+        ${row('Subtotal', money(sale.subtotal))}
+        ${row('Envío', money(sale.shippingCost))}
+        ${row('Total cobrado', money(sale.total), true)}
+      </table>`,
+      block('Comprador', customer),
+      block('Entrega', delivery),
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0;">
+        <tr>
+          <td style="background-color:${BRAND_700};border-radius:8px;">
+            <a href="${adminUrl}" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Ver pedidos en el panel</a>
+          </td>
+        </tr>
+      </table>`,
+    ].join('');
+
+    const html = this.renderLayout({
+      preheader: `${sale.customerName} compró por ${money(sale.total)}`,
+      heading: '¡Nueva venta!',
+      content,
+    });
+
+    const text = [
+      `Nueva venta: pedido ${sale.orderNumber}`,
+      '',
+      ...sale.items.map((item) => `${itemLabel(item)}: ${money(item.subtotal)}`),
+      `Subtotal: ${money(sale.subtotal)}`,
+      `Envío: ${money(sale.shippingCost)}`,
+      `Total cobrado: ${money(sale.total)}`,
+      '',
+      'Comprador',
+      ...customer,
+      '',
+      'Entrega',
+      ...delivery,
+      '',
+      `Panel: ${adminUrl}`,
+    ].join('\n');
+
+    return this.sendEmailInternal(
+      to,
+      `Nueva venta ${sale.orderNumber} - ${money(sale.total)}`,
+      html,
+      text,
+      // El webhook y la vuelta de Mercado Pago pueden confirmar a la vez: con
+      // la misma clave, Resend manda un solo mail por pedido.
+      { replyTo: sale.customerEmail, idempotencyKey: `nueva-venta/${sale.orderId}` },
+    );
   }
 
   async sendShipmentStatus(email: string, orderNumber: string, trackingNumber: string): Promise<void> {
@@ -341,6 +448,93 @@ export class MailService {
             <p>Podés volver a intentar en la sección <em>"Mis pedidos"</em>.</p>
           </div>
         `);
+  }
+
+  /**
+   * Novedades para los clientes. Cada uno recibe su propio mail (nadie ve las
+   * direcciones de los demás), en lotes de 100, que es el máximo de Resend.
+   */
+  async sendBroadcast(
+    recipients: { email: string; firstName?: string; unsubscribePath: string }[],
+    data: { title: string; message: string; link?: string },
+  ): Promise<{ sent: number; failed: number; error?: string }> {
+    if (!recipients.length) return { sent: 0, failed: 0 };
+    if (!this.resend) {
+      return { sent: 0, failed: recipients.length, error: 'RESEND_API_KEY no está configurada.' };
+    }
+
+    const link = data.link?.trim();
+    const url = !link
+      ? undefined
+      : /^https?:\/\//i.test(link)
+        ? link
+        : `${this.baseUrl}/${link.replace(/^\/+/, '')}`;
+    const subject = data.title.replace(/[\r\n]+/g, ' ').trim();
+
+    const emails = recipients.map((recipient) => {
+      const unsubscribeUrl = `${this.baseUrl}${recipient.unsubscribePath}`;
+      const greeting = recipient.firstName ? `Hola ${recipient.firstName},` : 'Hola,';
+      const content = [
+        this.paragraph(this.escapeHtml(greeting)),
+        this.paragraph(this.escapeHtml(data.message).replace(/\r?\n/g, '<br />')),
+        url
+          ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0;">
+        <tr>
+          <td style="background-color:${BRAND_700};border-radius:8px;">
+            <a href="${this.escapeHtml(url)}" style="display:inline-block;padding:13px 26px;font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;">Ver más</a>
+          </td>
+        </tr>
+      </table>`
+          : '',
+        `<p style="margin:28px 0 0;font-size:12px;line-height:20px;color:${SLATE_400};">Recibís este mail porque tenés una cuenta en TOROX. <a href="${this.escapeHtml(unsubscribeUrl)}" style="color:${SLATE_500};">No quiero recibir más novedades</a>.</p>`,
+      ].join('');
+      return {
+        from: this.from,
+        to: recipient.email,
+        subject,
+        html: this.renderLayout({
+          preheader: data.message.slice(0, 120),
+          heading: this.escapeHtml(data.title),
+          content,
+        }),
+        text: [
+          greeting,
+          '',
+          data.message,
+          ...(url ? ['', url] : []),
+          '',
+          `Para no recibir más novedades: ${unsubscribeUrl}`,
+        ].join('\n'),
+        ...(this.replyTo ? { replyTo: this.replyTo } : {}),
+      };
+    });
+
+    let sent = 0;
+    let errorMessage: string | undefined;
+    for (let i = 0; i < emails.length; i += 100) {
+      const batch = emails.slice(i, i + 100);
+      // Pausa entre lotes para no pasar el límite de pedidos por segundo.
+      if (i > 0) await new Promise((resolve) => setTimeout(resolve, 600));
+      try {
+        // "permissive": una dirección inválida no frena a las demás del lote.
+        const { data: result, error } = await this.resend.batch.send(batch, {
+          batchValidation: 'permissive',
+        });
+        if (error) throw new Error(`[${error.name}] ${error.message}`);
+        const rejected = result?.errors ?? [];
+        sent += batch.length - rejected.length;
+        if (rejected.length) errorMessage = rejected[0].message;
+      } catch (error: any) {
+        errorMessage = error?.message ?? String(error);
+        this.logger.error(`Falló un lote de ${batch.length} mails de novedades: ${errorMessage}`);
+      }
+    }
+    this.logger.log(`Novedades por mail: ${sent} de ${emails.length} aceptados por Resend.`);
+    return {
+      sent,
+      failed: emails.length - sent,
+      ...(errorMessage ? { error: errorMessage } : {}),
+    };
   }
 
   async sendEmail(email: string, subject: string, html: string): Promise<void> {

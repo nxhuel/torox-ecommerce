@@ -66,6 +66,10 @@ export class MercadoPagoSyncService {
       const order = await this.orders.getOrderDetail(orderId);
       const paid = Number(mpPayment.transaction_amount ?? 0);
       const total = Number(order.total ?? 0);
+      if (order.status === 'CANCELLED') {
+        await this.orders.alertPaidButCancelled(order, paid);
+        return 'PENDING';
+      }
       if (paid + 0.01 < total) {
         this.logger.error(
           `Pedido ${orderId}: MP cobró $${paid} pero el total es $${total}. No se aprueba automáticamente.`,
@@ -74,7 +78,14 @@ export class MercadoPagoSyncService {
       }
       // approvePayment marca el pedido como pagado, descuenta stock, avisa
       // por mail y genera la guía de Envia automáticamente.
-      await this.orders.approvePayment(orderId);
+      try {
+        await this.orders.approvePayment(orderId, true);
+      } catch (error) {
+        // Otro aviso simultáneo lo aprobó primero: no es un error.
+        const current = await this.payments.findByOrder(orderId);
+        if (current?.status === 'APPROVED') return 'ALREADY_APPROVED';
+        throw error;
+      }
       this.logger.log(`Pedido ${orderId} aprobado (pago MP ${mpPayment.id})`);
       return 'APPROVED';
     }

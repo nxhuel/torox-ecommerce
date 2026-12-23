@@ -8,10 +8,9 @@ import { PaymentsController } from './payments.controller';
 import { MercadoPagoService } from './mercado-pago.service';
 import { MercadoPagoController } from './mercado-pago.controller';
 import { Payment } from './entities/payment.entity';
-import { MockPaymentProvider } from './providers/mock-payment.provider';
-import { PAYMENT_PROVIDER } from './providers/payment-provider.interface';
 import { MercadoPagoWebhookController } from './mercado-pago-webhook.controller';
 import { OrdersModule } from '../orders/orders.module';
+import { UnpaidOrdersService } from './unpaid-orders.service';
 import { MercadoPagoSyncService } from './mercado-pago-sync.service';
 
 @Module({
@@ -27,12 +26,7 @@ import { MercadoPagoSyncService } from './mercado-pago-sync.service';
     PaymentsService,
     MercadoPagoService,
     MercadoPagoSyncService,
-    // For now, use MockPaymentProvider since Checkout Pro redirects
-    // In production, you can switch to MercadoPagoService for the processPayment method
-    {
-      provide: PAYMENT_PROVIDER,
-      useClass: MockPaymentProvider,
-    },
+    UnpaidOrdersService,
   ],
   exports: [PaymentsService, MercadoPagoService],
 })

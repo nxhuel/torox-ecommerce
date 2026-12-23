@@ -2,11 +2,16 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
+  Delete,
+  Param,
+  ParseUUIDPipe,
   Body,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import { FinanceService } from './finance.service';
+import { UpdateMovementDto } from './dto/update-movement.dto';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -45,5 +50,22 @@ export class FinanceController {
   @Post('expenses')
   recordExpense(@Body() dto: CreateExpenseDto) {
     return this.service.recordExpense(dto);
+  }
+
+  /** Ingreso cargado a mano (las ventas de la web se cargan solas). */
+  @Post('incomes')
+  recordIncome(@Body() dto: CreateExpenseDto) {
+    return this.service.recordManualIncome(dto);
+  }
+
+  @Patch(':id')
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateMovementDto) {
+    return this.service.update(id, dto);
+  }
+
+  @Delete(':id')
+  async remove(@Param('id', ParseUUIDPipe) id: string) {
+    await this.service.remove(id);
+    return { deleted: true };
   }
 }

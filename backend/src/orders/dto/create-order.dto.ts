@@ -20,16 +20,6 @@ export class ShippingAddressDto {
   @IsOptional() @IsString() references?: string;
 }
 
-export class PaymentDataDto {
-  @IsEnum(['CREDIT_CARD', 'DEBIT_CARD', 'BANK_TRANSFER'])
-  method: 'CREDIT_CARD' | 'DEBIT_CARD' | 'BANK_TRANSFER';
-
-  @IsOptional() @IsString() cardNumber?: string;
-  @IsOptional() @IsString() cardHolder?: string;
-  @IsOptional() @IsString() cardExpiry?: string;
-  @IsOptional() @IsString() cardCvc?: string;
-}
-
 export class CreateOrderDto {
   @IsString() @IsNotEmpty() customerName: string;
   @IsEmail({}, { message: 'Email inválido' }) customerEmail: string;
@@ -51,12 +41,6 @@ export class CreateOrderDto {
 
   /** Carrier al que pertenece la sucursal elegida. */
   @IsOptional() @IsString() shippingBranchCarrier?: string;
-
-  @IsOptional()
-  @IsObject()
-  @ValidateNested()
-  @Type(() => PaymentDataDto)
-  payment?: PaymentDataDto;
 
   @IsOptional() @IsString() notes?: string;
 

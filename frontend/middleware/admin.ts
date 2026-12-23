@@ -6,7 +6,7 @@ export default defineNuxtRouteMiddleware((to) => {
     }
     try {
       const user = JSON.parse(localStorage.getItem('torox_user') || '{}')
-      if (user.role !== 'ADMIN') {
+      if (!['ADMIN', 'DEVELOPER'].includes(user.role)) {
         return navigateTo('/')
       }
     } catch {

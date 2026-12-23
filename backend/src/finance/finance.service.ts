@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
@@ -7,6 +7,24 @@ import {
   MovementCategory,
 } from './entities/finance-movement.entity';
 import { CreateExpenseDto } from './dto/create-expense.dto';
+import { UpdateMovementDto } from './dto/update-movement.dto';
+
+/**
+ * "2026-12-22" se guarda al mediodía de Argentina: como medianoche UTC, en la
+ * tabla aparecía el día anterior.
+ */
+function parseDate(value?: string): Date {
+  if (!value) return new Date();
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00-03:00` : value);
+}
+
+/** Un gasto no puede ser "Venta"; un ingreso sólo puede ser "Venta" u "Otros". */
+function assertCategory(type: MovementType, category: MovementCategory): void {
+  const incomeOnly = category === MovementCategory.SALE;
+  const valid =
+    type === MovementType.INCOME ? incomeOnly || category === MovementCategory.OTHER : !incomeOnly;
+  if (!valid) throw new BadRequestException('La categoría no corresponde a ese tipo de movimiento');
+}
 
 @Injectable()
 export class FinanceService {
@@ -32,13 +50,43 @@ export class FinanceService {
   }
 
   async recordExpense(dto: CreateExpenseDto): Promise<FinanceMovement> {
+    assertCategory(MovementType.EXPENSE, dto.category);
     return this.record({
       type: MovementType.EXPENSE,
       category: dto.category,
       description: dto.description,
       amount: dto.amount,
-      date: dto.date ? new Date(dto.date) : new Date(),
+      date: parseDate(dto.date),
     });
+  }
+
+  async recordManualIncome(dto: CreateExpenseDto): Promise<FinanceMovement> {
+    assertCategory(MovementType.INCOME, dto.category);
+    return this.record({
+      type: MovementType.INCOME,
+      category: dto.category,
+      description: dto.description,
+      amount: dto.amount,
+      date: parseDate(dto.date),
+    });
+  }
+
+  /** Corrige un movimiento. No toca el pedido ni el pago del que viene. */
+  async update(id: string, dto: UpdateMovementDto): Promise<FinanceMovement> {
+    const movement = await this.findOne(id);
+    if (dto.category !== undefined) {
+      assertCategory(movement.type, dto.category);
+      movement.category = dto.category;
+    }
+    if (dto.description !== undefined) movement.description = dto.description;
+    if (dto.amount !== undefined) movement.amount = dto.amount;
+    if (dto.date !== undefined) movement.date = parseDate(dto.date);
+    return this.repo.save(movement);
+  }
+
+  async remove(id: string): Promise<void> {
+    const movement = await this.findOne(id);
+    await this.repo.remove(movement);
   }
 
   async record(movement: Partial<FinanceMovement>): Promise<FinanceMovement> {

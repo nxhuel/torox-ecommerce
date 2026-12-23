@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MercadoPagoService } from './mercado-pago.service';
-import { OrdersService } from '../orders/orders.service';
+import { OrdersService, PAYMENT_WINDOW_HOURS } from '../orders/orders.service';
 import { OptionalJwtAuthGuard } from '../auth/guards/optional-jwt-auth.guard';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { MercadoPagoSyncService } from './mercado-pago-sync.service';
@@ -65,6 +65,14 @@ export class MercadoPagoController {
       );
     }
 
+    const deadline = new Date(order.createdAt).getTime() + PAYMENT_WINDOW_HOURS * 60 * 60 * 1000;
+    if (Date.now() > deadline) {
+      throw new BadRequestException('El plazo para pagar este pedido venció. Hacé la compra de nuevo.');
+    }
+    // El link vence con el pedido (con 30 minutos de mínimo para completar el
+    // pago): si no, podrían pagar uno ya cancelado.
+    const expiresAt = new Date(Math.max(deadline, Date.now() + 30 * 60 * 1000));
+
     // Get the frontend URL for redirect URLs
     const frontendUrl = (this.config.get<string>('FRONTEND_URL') || 'http://localhost:3000').replace(/\/+$/, '');
     
@@ -89,6 +97,7 @@ export class MercadoPagoController {
       `${frontendUrl}/checkout/success?orderId=${dto.orderId}`,
       `${frontendUrl}/checkout/failure?orderId=${dto.orderId}`,
       `${frontendUrl}/checkout/pending?orderId=${dto.orderId}`,
+      expiresAt,
     );
 
     return {

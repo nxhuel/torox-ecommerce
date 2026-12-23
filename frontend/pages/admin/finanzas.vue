@@ -7,6 +7,8 @@ import {
   Loader2,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Pencil,
+  Trash2,
 } from 'lucide-vue-next'
 import type { FinanceMovement } from '~/types'
 import { financeService } from '~/services'
@@ -26,14 +28,49 @@ const totalPages = ref(1)
 const typeFilter = ref('')
 const limit = 12
 
-const showExpenseModal = ref(false)
+type MovementType = FinanceMovement['type']
+
+const CATEGORIES: Record<MovementType, string[]> = {
+  INCOME: ['SALE', 'OTHER'],
+  EXPENSE: ['MERCHANDISE', 'LOGISTICS', 'ADVERTISING', 'SALARY', 'OTHER'],
+}
+
+/** Un solo formulario para cargar y para editar ingresos y gastos. */
+const showModal = ref(false)
+const editing = ref<FinanceMovement | null>(null)
+const formType = ref<MovementType>('EXPENSE')
 const saving = ref(false)
-const expenseForm = reactive({
-  category: 'MERCHANDISE',
-  description: '',
-  amount: 0,
-  date: '',
-})
+const deleting = ref<string | null>(null)
+const form = reactive({ category: '', description: '', amount: null as number | null, date: '' })
+
+const modalTitle = computed(
+  () => `${editing.value ? 'Editar' : 'Registrar'} ${formType.value === 'INCOME' ? 'ingreso' : 'gasto'}`,
+)
+
+/** Fecha en formato yyyy-mm-dd, en el huso de Argentina. */
+function toInputDate(value: string | Date) {
+  return new Date(value).toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
+}
+
+function openCreate(type: MovementType) {
+  editing.value = null
+  formType.value = type
+  form.category = CATEGORIES[type][0]
+  form.description = ''
+  form.amount = null
+  form.date = toInputDate(new Date())
+  showModal.value = true
+}
+
+function openEdit(movement: FinanceMovement) {
+  editing.value = movement
+  formType.value = movement.type
+  form.category = movement.category
+  form.description = movement.description
+  form.amount = Number(movement.amount)
+  form.date = toInputDate(movement.date)
+  showModal.value = true
+}
 
 onMounted(load)
 
@@ -59,24 +96,27 @@ function changeType() {
   load()
 }
 
-async function saveExpense() {
-  if (!expenseForm.description || expenseForm.amount <= 0) {
+async function save() {
+  const description = form.description.trim()
+  const amount = Math.round(Number(form.amount) * 100) / 100
+  if (!description || !(amount > 0)) {
     toast.error('Completá la descripción y un monto válido')
     return
   }
+  const data = { category: form.category, description, amount, date: form.date || undefined }
   saving.value = true
   try {
-    await financeService.recordExpense({
-      category: expenseForm.category,
-      description: expenseForm.description,
-      amount: Number(expenseForm.amount),
-      date: expenseForm.date || undefined,
-    })
-    toast.success('Gasto registrado')
-    showExpenseModal.value = false
-    expenseForm.description = ''
-    expenseForm.amount = 0
-    expenseForm.date = ''
+    if (editing.value) {
+      // Si la fecha no cambió no se manda, para conservar la hora original.
+      if (data.date === toInputDate(editing.value.date)) data.date = undefined
+      await financeService.update(editing.value.id, data)
+    } else if (formType.value === 'INCOME') {
+      await financeService.recordIncome(data)
+    } else {
+      await financeService.recordExpense(data)
+    }
+    toast.success(editing.value ? 'Movimiento actualizado' : 'Movimiento registrado')
+    showModal.value = false
     await load()
   } catch (error: any) {
     toast.error(error.message)
@@ -84,6 +124,29 @@ async function saveExpense() {
     saving.value = false
   }
 }
+
+async function removeMovement(movement: FinanceMovement) {
+  const warning = movement.referenceId ? '\n\nViene de una venta: el pedido y el pago no se modifican.' : ''
+  if (
+    !window.confirm(
+      `¿Eliminar "${movement.description}" por ${currency(movement.amount)}?${warning}\n\nEsta acción no se puede deshacer.`,
+    )
+  )
+    return
+  deleting.value = movement.id
+  try {
+    await financeService.remove(movement.id)
+    toast.success('Movimiento eliminado')
+    if (movements.value.length === 1 && page.value > 1) page.value--
+    await load()
+  } catch (error: any) {
+    toast.error(error.message)
+  } finally {
+    deleting.value = null
+  }
+}
+
+const chartMax = computed(() => Math.max(1, ...monthly.value.flatMap((m) => [m.income, m.expense])))
 
 const categoryColors: Record<string, string> = {
   SALE: 'bg-emerald-50 text-emerald-700',
@@ -106,9 +169,14 @@ function categoryLabel(movement: FinanceMovement) {
         <h2 class="text-lg font-bold text-slate-900">Finanzas</h2>
         <p class="text-sm text-slate-500">Libro contable simplificado</p>
       </div>
-      <button class="btn-primary" @click="showExpenseModal = true">
-        <Plus class="h-4 w-4" /> Registrar gasto
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <button class="btn-secondary" @click="openCreate('INCOME')">
+          <Plus class="h-4 w-4" /> Registrar ingreso
+        </button>
+        <button class="btn-primary" @click="openCreate('EXPENSE')">
+          <Plus class="h-4 w-4" /> Registrar gasto
+        </button>
+      </div>
     </div>
 
     <div v-if="loading" class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -166,10 +234,10 @@ function categoryLabel(movement: FinanceMovement) {
     <div v-if="!loading && monthly.length" class="card p-6">
       <h3 class="mb-6 font-bold text-slate-900">Ingresos y gastos por mes</h3>
       <div class="flex h-52 items-end gap-3">
-        <div v-for="item in monthly" :key="item.label" class="flex flex-1 flex-col items-center gap-2">
-          <div class="flex w-full items-end justify-center gap-1">
-            <div class="w-1/3 rounded-t bg-emerald-500 transition-all" :style="{ height: `${Math.max(2, (item.income / Math.max(1, ...monthly.map((m) => m.income))) * 100)}%` }" />
-            <div class="w-1/3 rounded-t bg-red-400 transition-all" :style="{ height: `${Math.max(2, (item.expense / Math.max(1, ...monthly.map((m) => m.income))) * 100)}%` }" />
+        <div v-for="item in monthly" :key="item.label" class="flex h-full flex-1 flex-col items-center gap-2">
+          <div class="flex min-h-0 w-full flex-1 items-end justify-center gap-1">
+            <div class="w-1/3 rounded-t bg-emerald-500 transition-all" :style="{ height: `${Math.max(2, (item.income / chartMax) * 100)}%` }" />
+            <div class="w-1/3 rounded-t bg-red-400 transition-all" :style="{ height: `${Math.max(2, (item.expense / chartMax) * 100)}%` }" />
           </div>
           <span class="text-[11px] font-medium text-slate-500">{{ item.label }}</span>
         </div>
@@ -202,6 +270,7 @@ function categoryLabel(movement: FinanceMovement) {
               <th class="px-4 py-3">Descripción</th>
               <th class="px-4 py-3">Categoría</th>
               <th class="px-4 py-3 text-right">Monto</th>
+              <th class="px-4 py-3 text-right">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -219,6 +288,27 @@ function categoryLabel(movement: FinanceMovement) {
                   <ArrowUpFromLine v-else class="h-4 w-4" />
                   {{ movement.type === 'INCOME' ? '+' : '-' }}{{ currency(movement.amount) }}
                 </span>
+              </td>
+              <td class="px-4 py-3">
+                <div class="flex justify-end gap-1">
+                  <button
+                    class="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                    title="Editar"
+                    :aria-label="`Editar ${movement.description}`"
+                    @click="openEdit(movement)"
+                  >
+                    <Pencil class="h-4 w-4" />
+                  </button>
+                  <button
+                    class="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                    title="Eliminar"
+                    :aria-label="`Eliminar ${movement.description}`"
+                    :disabled="deleting === movement.id"
+                    @click="removeMovement(movement)"
+                  >
+                    <Trash2 class="h-4 w-4" />
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -239,40 +329,40 @@ function categoryLabel(movement: FinanceMovement) {
       </button>
     </div>
 
-    <!-- Expense modal -->
-    <BaseModal :open="showExpenseModal" title="Registrar gasto" @close="showExpenseModal = false">
+    <!-- Alta y edición -->
+    <BaseModal :open="showModal" :title="modalTitle" @close="showModal = false">
       <div class="grid gap-4">
         <div>
-          <label class="label-base">Categoría</label>
-          <select v-model="expenseForm.category" class="input-base">
-            <option value="MERCHANDISE">Compra de mercadería</option>
-            <option value="LOGISTICS">Logística</option>
-            <option value="ADVERTISING">Publicidad</option>
-            <option value="SALARY">Sueldos</option>
-            <option value="OTHER">Otros</option>
+          <label class="label-base" for="mov-category">Categoría</label>
+          <select id="mov-category" v-model="form.category" class="input-base">
+            <option v-for="category in CATEGORIES[formType]" :key="category" :value="category">
+              {{ MOVEMENT_CATEGORY_LABELS[category] }}
+            </option>
           </select>
         </div>
         <div>
-          <label class="label-base">Descripción *</label>
-          <input v-model="expenseForm.description" class="input-base" placeholder="Compra de mercadería — Hikvision" />
+          <label class="label-base" for="mov-description">Descripción *</label>
+          <input id="mov-description" v-model="form.description" class="input-base" />
         </div>
         <div class="grid grid-cols-2 gap-4">
           <div>
-            <label class="label-base">Monto *</label>
-            <input v-model.number="expenseForm.amount" type="number" min="0" class="input-base" />
+            <label class="label-base" for="mov-amount">Monto *</label>
+            <input id="mov-amount" v-model.number="form.amount" type="number" min="0.01" step="0.01" class="input-base" />
           </div>
           <div>
-            <label class="label-base">Fecha</label>
-            <input v-model="expenseForm.date" type="date" class="input-base" />
+            <label class="label-base" for="mov-date">Fecha</label>
+            <input id="mov-date" v-model="form.date" type="date" class="input-base" />
           </div>
         </div>
+        <p v-if="editing?.referenceId" class="text-xs text-slate-500">
+          Este ingreso viene de una venta. Editarlo cambia Finanzas, no el pedido.
+        </p>
       </div>
       <template #footer>
-        <button class="btn-secondary" @click="showExpenseModal = false">Cancelar</button>
-        <button class="btn-primary" :disabled="saving" @click="saveExpense">
+        <button class="btn-secondary" @click="showModal = false">Cancelar</button>
+        <button class="btn-primary" :disabled="saving" @click="save">
           <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
-          <Plus v-else class="h-4 w-4" />
-          Registrar
+          {{ editing ? 'Guardar cambios' : 'Registrar' }}
         </button>
       </template>
     </BaseModal>

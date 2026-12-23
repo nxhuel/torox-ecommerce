@@ -33,9 +33,7 @@ services:
     # Las credenciales (DB, JWT, Cloudinary, Resend, Envia) se leen del .env
     # de la raíz, que está en .gitignore. NO volver a escribirlas acá: este
     # archivo sí se sube al repositorio.
-    # Orden de carga: primero .env y después docker-local.env (que pisa a .env).
-    # docker-local.env deja todo en modo local: base del docker, Envia
-    # sandbox y sin webhooks. Si no querés eso, comentá la segunda línea.
+    # Es el único .env del proyecto (backend/ y frontend/ no llevan uno propio).
     env_file:
       - .env
     environment:

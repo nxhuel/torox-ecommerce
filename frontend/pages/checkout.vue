@@ -130,10 +130,7 @@ const shippingLabel = computed(() => {
 /** Descripción corta de la opción elegida, para el resumen lateral. */
 const shippingSummary = computed(() => {
   if (!selectedOption.value) return ''
-  const eta = selectedOption.value.deliveryEstimate
-    ? ` · ${selectedOption.value.deliveryEstimate}`
-    : ''
-  return `${selectedOption.value.carrierName} — Entrega a domicilio${eta}`
+  return `${selectedOption.value.carrierName} — Entrega a domicilio`
 })
 
 // Mismo cálculo que hace el backend al crear la orden:
@@ -444,8 +441,8 @@ async function placeOrderWithMercadoPago() {
                         <span class="font-semibold text-slate-800">{{ option.carrierName }}</span>
                         <span class="font-bold text-slate-900">{{ currency(option.cost) }}</span>
                       </span>
-                      <span v-if="option.deliveryEstimate || option.serviceDescription" class="mt-0.5 block text-xs text-slate-500">
-                        {{ option.serviceDescription || option.service }}<template v-if="option.deliveryEstimate"> · Llega en {{ option.deliveryEstimate }}</template>
+                      <span class="mt-0.5 block text-xs text-slate-500">
+                        {{ option.serviceDescription || option.service }}
                       </span>
                     </span>
                   </label>

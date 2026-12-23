@@ -10,7 +10,8 @@ export const useAuthStore = defineStore('auth', {
   }),
   getters: {
     isAuthenticated: (state) => !!state.token,
-    isAdmin: (state) => state.user?.role === 'ADMIN',
+    /** Puede entrar al panel (desarrollador y administrador tienen los mismos permisos). */
+    isAdmin: (state) => state.user?.role === 'ADMIN' || state.user?.role === 'DEVELOPER',
   },
   actions: {
     init() {

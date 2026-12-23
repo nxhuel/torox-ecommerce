@@ -1,7 +1,9 @@
 import { useApi } from '~/composables/useApi'
 import { useRuntimeConfig } from '#app'
 import type {
+  UserRole,
   BranchInfo,
+  Broadcast,
   BranchesMapData,
   Category,
   DashboardMetrics,
@@ -173,11 +175,17 @@ export const favoritesService = {
 /* ---------- Notifications ---------- */
 export const notificationsService = {
   all: () => api().api<Notification[]>('/notifications'),
+  broadcasts: () => api().api<Broadcast[]>('/notifications/broadcasts'),
   unreadCount: () => api().api<number>('/notifications/unread-count'),
   markRead: (id: string) => api().api(`/notifications/${id}/read`, { method: 'PATCH' }),
   markAllRead: () => api().api('/notifications/read-all', { method: 'PATCH' }),
-  broadcast: (data: { type: string; title: string; message: string; link?: string }) =>
-    api().api('/notifications/broadcast', { method: 'POST', body: data }),
+  broadcast: (data: { type: string; title: string; message: string; link?: string; sendEmail?: boolean }) =>
+    api().api<{
+      notified: number
+      email: { sent: number; failed: number; unsubscribed: number; error?: string } | null
+    }>('/notifications/broadcast', { method: 'POST', body: data }),
+  unsubscribe: (user: string, token: string) =>
+    api().api('/notifications/unsubscribe', { method: 'POST', body: { user, token } }),
 }
 
 /* ---------- Promotions ---------- */
@@ -275,6 +283,11 @@ export const financeService = {
     ),
   byCategory: () =>
     api().api<{ category: string; amount: number }[]>('/finance/by-category'),
+  recordIncome: (data: { category: string; description: string; amount: number; date?: string }) =>
+    api().api('/finance/incomes', { method: 'POST', body: data }),
+  update: (id: string, data: { category?: string; description?: string; amount?: number; date?: string }) =>
+    api().api<FinanceMovement>(`/finance/${id}`, { method: 'PATCH', body: data }),
+  remove: (id: string) => api().api(`/finance/${id}`, { method: 'DELETE' }),
   recordExpense: (data: { category: string; description: string; amount: number; date?: string }) =>
     api().api('/finance/expenses', { method: 'POST', body: data }),
 }
@@ -297,6 +310,9 @@ export const dashboardService = {
 /* ---------- Users / Customers ---------- */
 export const usersService = {
   all: () => api().api<User[]>('/users'),
+  allWithRoles: () => api().api<User[]>('/users/with-roles'),
+  updateRole: (id: string, role: UserRole) =>
+    api().api<User>(`/users/${id}/role`, { method: 'PATCH', body: { role } }),
   get: (id: string) => api().api<User>(`/users/${id}`),
   updateMe: (data: Partial<User> & { password?: string }) => api().api<User>('/users/me', { method: 'PATCH', body: data as any }),
   update: (id: string, data: Partial<User>) =>

@@ -11,6 +11,8 @@ import {
   X,
   Store,
   MapPin,
+  ShieldCheck,
+  BookOpen,
 } from 'lucide-vue-next'
 import logo from '~/assets/logo.png'
 
@@ -31,6 +33,8 @@ const links = [
   { to: '/admin/promociones', label: 'Promociones', icon: Tag },
   { to: '/admin/finanzas', label: 'Finanzas', icon: Wallet },
   { to: '/admin/notificaciones', label: 'Notificaciones', icon: Bell },
+  { to: '/admin/usuarios', label: 'Usuarios y roles', icon: ShieldCheck },
+  { to: '/admin/guia', label: 'Documentación', icon: BookOpen },
 ]
 
 function isActive(path: string) {

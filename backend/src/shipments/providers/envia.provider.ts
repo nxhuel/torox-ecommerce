@@ -393,6 +393,13 @@ export class EnviaProvider implements ShipmentProvider {
           packages: params.packages,
         });
         const allowed = this.allowedDropOff(origin);
+        if (items.length && !items.some((item) => allowed.includes(item.dropOff ?? 0))) {
+          this.logger.warn(
+            `${carrier} cotizó, pero ninguna modalidad está habilitada: devolvió dropOff ${[
+              ...new Set(items.map((item) => item.dropOff ?? 0)),
+            ].join(', ')} y se permiten ${allowed.join(', ')}. Revisá la sucursal de origen (Admin → Sucursales) y ENVIA_DELIVERY_MODES.`,
+          );
+        }
         return items
           .filter((item) => allowed.includes(item.dropOff ?? 0))
           .map((item) => this.toOption(item));
@@ -527,7 +534,15 @@ export class EnviaProvider implements ShipmentProvider {
         { headers: this.headers(token) },
       ).pipe(timeout(RATE_TIMEOUT_MS)),
     );
-    return response.data?.data ?? [];
+    const items = response.data?.data;
+    // Envia informa los errores con HTTP 200 y `error` en el cuerpo: sin este
+    // aviso el correo desaparecía del checkout sin dejar rastro en el log.
+    if (response.data?.meta === 'error' || response.data?.error || !Array.isArray(items) || !items.length) {
+      this.logger.warn(
+        `Envia no cotizó con ${carrier ?? 'ningún correo'}: ${JSON.stringify(response.data?.error ?? 'sin tarifas para esta ruta')}`,
+      );
+    }
+    return Array.isArray(items) ? items : [];
   }
 
   private toOption(item: EnviaRateItem): ShippingOption {

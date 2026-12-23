@@ -157,7 +157,7 @@ function drawMarkers() {
            <p class="torox-popup__line">${escapeHtml([o.city, o.state].filter(Boolean).join(', '))} · CP ${escapeHtml(o.postalCode ?? '')}</p>
            ${o.phone ? `<p class="torox-popup__line">Tel: ${escapeHtml(o.phone)}</p>` : ''}
            ${o.email ? `<p class="torox-popup__line">${escapeHtml(o.email)}</p>` : ''}
-           <p class="torox-popup__muted">Origen configurado en el .env</p>
+           <p class="torox-popup__muted">Dirección del local</p>
            <a class="torox-popup__button" target="_blank" rel="noopener"
               href="${streetViewUrl(o.latitude, o.longitude)}">Ver en Street View</a>
          </div>`,
@@ -334,8 +334,8 @@ async function clearOrigin(carrier?: string) {
     await shipmentsService.clearOriginBranch(carrier)
     toast.success(
       carrier
-        ? `${carrierLabel(carrier)} vuelve a salir de la dirección del .env`
-        : 'Se volvió a usar la dirección del .env como origen',
+        ? `${carrierLabel(carrier)} vuelve a salir de la dirección del local`
+        : 'Se volvió a usar la dirección del local',
     )
     await load()
   } catch (err: any) {
@@ -463,7 +463,7 @@ function branchAddress(branch: BranchInfo): string {
           :disabled="saving"
           @click="clearOrigin()"
         >
-          Volver a la dirección del .env
+          Volver a la dirección del local
         </button>
       </div>
 

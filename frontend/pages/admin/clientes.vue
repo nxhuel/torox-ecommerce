@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Search, Users, ChevronRight, Mail, Phone, CalendarDays, Trash2 } from 'lucide-vue-next'
+import { Search, Users, ChevronRight, Mail, Phone, CalendarDays, Trash2, ShieldCheck } from 'lucide-vue-next'
 import type { Order, User } from '~/types'
 import { ordersService, usersService } from '~/services'
 import { useFormat } from '~/composables/useFormat'
@@ -133,6 +133,14 @@ const totalSpent = computed(() =>
               <td class="cursor-pointer px-4 py-3 text-slate-600" @click="openDetail(customer)">{{ date(customer.createdAt) }}</td>
               <td class="px-4 py-3">
                 <div class="flex items-center justify-end gap-1">
+                  <NuxtLink
+                    :to="{ path: '/admin/usuarios', query: { buscar: customer.email } }"
+                    class="rounded-lg p-2 text-slate-400 transition hover:bg-brand-50 hover:text-brand-600"
+                    title="Cambiar rol"
+                    :aria-label="`Cambiar rol de ${customer.email}`"
+                  >
+                    <ShieldCheck class="h-4 w-4" />
+                  </NuxtLink>
                   <button
                     class="rounded-lg p-2 text-slate-400 transition hover:bg-slate-50 hover:text-slate-600"
                     aria-label="Ver detalle"

@@ -1,89 +1,65 @@
 <script setup lang="ts">
 import { AlertCircle, Loader2 } from 'lucide-vue-next'
-import { ordersService } from '~/services'
-import { useCartStore } from '~/stores/cart'
+import type { Order } from '~/types'
+import { useCheckoutReturn, type MpStatus } from '~/composables/useCheckoutReturn'
 
+// Acá llega quien canceló en Mercado Pago y también a quien le rechazaron el pago.
 const route = useRoute()
 const router = useRouter()
-const cart = useCartStore()
 const toast = useToast()
+const { checkPayment, isPaid, loadOrder, retryPayment } = useCheckoutReturn()
 
-const orderId = computed(() => route.query.orderId as string)
-const order = ref<any>(null)
+const orderId = computed(() => String(route.query.orderId || ''))
+const order = ref<Order | null>(null)
+const status = ref<MpStatus>('NOT_FOUND')
 const loading = ref(true)
-const error = ref('')
+const retrying = ref(false)
 
 onMounted(async () => {
-  if (!orderId.value) {
-    error.value = 'Pedido no encontrado'
-    loading.value = false
-    return
-  }
-
-  try {
-    order.value = await ordersService.get(orderId.value)
-    toast.error('El pago fue rechazado. El pedido ha sido cancelado.')
-    
-    // Clear the cart since the order was cancelled
-    if (cart.cart) {
-      await cart.clear()
-    }
-  } catch (err: any) {
-    error.value = err.message || 'Error al cargar el pedido'
-  } finally {
-    loading.value = false
-  }
+  if (!orderId.value) return router.replace('/')
+  status.value = await checkPayment(orderId.value)
+  if (isPaid(status.value)) return router.replace(`/checkout/success?orderId=${orderId.value}`)
+  if (status.value === 'PENDING') return router.replace(`/checkout/pending?orderId=${orderId.value}`)
+  order.value = await loadOrder(orderId.value)
+  loading.value = false
 })
+
+async function retry() {
+  if (!order.value) return
+  retrying.value = true
+  try {
+    await retryPayment(order.value)
+  } catch (error: any) {
+    toast.error(error?.message || 'No se pudo abrir Mercado Pago. Probá de nuevo.')
+    retrying.value = false
+  }
+}
 </script>
 
 <template>
-  <div class="container-torox py-12 w-full">
+  <div class="container-torox w-full py-12">
     <div class="mx-auto max-w-lg text-center">
       <div v-if="loading" class="py-12">
         <Loader2 class="mx-auto h-12 w-12 animate-spin text-amber-600" />
-        <p class="mt-4 text-lg font-medium text-slate-600">Verificando estado del pago...</p>
+        <p class="mt-4 text-lg font-medium text-slate-600">Consultando a Mercado Pago...</p>
       </div>
-      
-      <div v-else-if="error" class="rounded-xl border border-red-200 bg-red-50 p-6 text-center">
-        <p class="text-lg font-medium text-red-700">{{ error }}</p>
-        <button class="mt-4 btn-primary" @click="router.push('/')">
-          Volver al inicio
-        </button>
-      </div>
-      
       <div v-else class="space-y-6">
         <div class="rounded-xl border border-red-200 bg-red-50 p-8">
           <AlertCircle class="mx-auto h-16 w-16 text-red-600" />
-          <h1 class="mt-4 text-2xl font-bold text-red-900">Pago rechazado</h1>
-          <p class="mt-2 text-lg text-red-700">
-            Tu pago no pudo ser procesado.
-          </p>
-          <p class="mt-1 text-sm text-red-600">
-            El pedido ha sido cancelado. Puedes intentar de nuevo o usar otro método de pago.
+          <h1 class="mt-4 text-2xl font-bold text-red-900">
+            {{ status === 'REJECTED' ? 'Mercado Pago rechazó el pago' : 'No completaste el pago' }}
+          </h1>
+          <p class="mt-2 text-red-800">
+            La compra no está confirmada<template v-if="order"> (pedido {{ order.orderNumber }})</template>.
+            {{ status === 'REJECTED' ? 'Podés intentar con otro medio de pago.' : 'Podés retomarla cuando quieras.' }}
           </p>
         </div>
-        
-        <div class="rounded-xl border border-slate-200 bg-white p-6 shadow-card">
-          <h2 class="text-lg font-bold text-slate-900">Detalles del pedido</h2>
-          <div class="mt-4 space-y-2 text-sm">
-            <div class="flex justify-between">
-              <span class="text-slate-600">Pedido</span>
-              <span class="font-semibold">{{ order?.orderNumber }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-slate-600">Estado</span>
-              <span class="font-semibold text-red-600">Cancelado</span>
-            </div>
-          </div>
-        </div>
-        
         <div class="flex flex-col gap-3">
-          <button class="btn-primary" @click="router.push('/carrito')">
-            Volver al carrito
+          <button v-if="order?.status === 'PENDING_PAYMENT'" class="btn-primary" :disabled="retrying" @click="retry">
+            <Loader2 v-if="retrying" class="h-4 w-4 animate-spin" />
+            Volver a intentar el pago
           </button>
-          <button class="btn-secondary" @click="router.push('/')">
-            Seguir comprando
-          </button>
+          <button class="btn-secondary" @click="router.push('/productos')">Seguir comprando</button>
         </div>
       </div>
     </div>

@@ -9,6 +9,8 @@ import {
 import { Exclude } from 'class-transformer';
 
 export enum UserRole {
+  /** Mismos permisos que ADMIN; sólo distingue a quien desarrolla el sistema. */
+  DEVELOPER = 'DEVELOPER',
   ADMIN = 'ADMIN',
   CUSTOMER = 'CUSTOMER',
 }
@@ -48,6 +50,10 @@ export class User {
 
   @Column({ nullable: true, name: 'avatar_url' })
   avatarUrl: string;
+
+  /** false = pidió no recibir más novedades por mail (link de baja). */
+  @Column({ type: 'boolean', default: true, name: 'accepts_marketing' })
+  acceptsMarketing: boolean;
 
   // --- Password reset code -------------------------------------------------
   // These are `select: false` so they never come back from a normal query and

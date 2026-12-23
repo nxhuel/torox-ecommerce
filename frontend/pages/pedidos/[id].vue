@@ -13,6 +13,7 @@ import {
 import type { Order } from '~/types'
 import { ordersService } from '~/services'
 import { useAuthStore } from '~/stores/auth'
+import { useCheckoutReturn } from '~/composables/useCheckoutReturn'
 import {
   ORDER_STATUS_LABELS,
   SHIPMENT_STATUS_LABELS,
@@ -28,6 +29,29 @@ const order = ref<Order | null>(null)
 const loading = ref(true)
 const notFound = ref(false)
 const needsLogin = ref(false)
+const paying = ref(false)
+const toast = useToast()
+const { checkPayment, isPaid, retryPayment } = useCheckoutReturn()
+
+async function pay() {
+  if (!order.value) return
+  paying.value = true
+  try {
+    await retryPayment(order.value)
+  } catch (error: any) {
+    toast.error(error?.message || 'No se pudo abrir Mercado Pago. Probá de nuevo.')
+    paying.value = false
+  }
+}
+
+/** Encabezado según el estado: sólo se agradece la compra si está pagada. */
+const header = computed(() => {
+  if (order.value?.status === 'PENDING_PAYMENT')
+    return { title: 'Tu pedido está sin pagar', icon: Clock, class: 'bg-amber-100 text-amber-700' }
+  if (order.value?.status === 'CANCELLED')
+    return { title: 'Pedido cancelado', icon: XCircle, class: 'bg-red-100 text-red-600' }
+  return { title: '¡Gracias por tu compra!', icon: CheckCircle2, class: 'bg-emerald-100 text-emerald-600' }
+})
 
 onMounted(async () => {
   auth.init()
@@ -36,7 +60,7 @@ onMounted(async () => {
     order.value = await ordersService.get(id)
   } catch (error: any) {
     const status = error?.status
-    if (status === 401 || error?.message?.includes('No tenés acceso')) {
+    if (status === 401 || /No tenés acceso|Unauthorized/.test(error?.message || '')) {
       // Try the guest snapshot from checkout
       if (import.meta.client) {
         const saved = sessionStorage.getItem('torox_last_order')
@@ -44,6 +68,11 @@ onMounted(async () => {
           const parsed = JSON.parse(saved)
           if (parsed.id === id) {
             order.value = parsed
+            // La copia es de antes de pagar: se consulta el estado real.
+            if (order.value && isPaid(await checkPayment(id))) {
+              order.value.status = 'PAYMENT_APPROVED'
+              if (order.value.payment) order.value.payment.status = 'APPROVED'
+            }
           } else {
             needsLogin.value = true
           }
@@ -65,7 +94,7 @@ const paymentStatus = computed(() => {
   const status = order.value?.payment?.status
   if (status === 'APPROVED') return { label: 'Pago aprobado', icon: CheckCircle2, class: 'text-emerald-600 bg-emerald-50' }
   if (status === 'REJECTED') return { label: 'Pago rechazado', icon: XCircle, class: 'text-red-600 bg-red-50' }
-  return { label: 'Pago pendiente de confirmación', icon: Clock, class: 'text-amber-600 bg-amber-50' }
+  return { label: 'Pago pendiente', icon: Clock, class: 'text-amber-600 bg-amber-50' }
 })
 
 const SHIPMENT_FLOW = ['PREPARING', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED']
@@ -107,15 +136,18 @@ const shipmentProgress = computed(() => {
       <div class="mx-auto max-w-4xl">
         <!-- Header -->
         <div class="mb-8 text-center">
-          <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
-            <CheckCircle2 class="h-9 w-9" />
+          <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full" :class="header.class">
+            <component :is="header.icon" class="h-9 w-9" />
           </div>
           <h1 class="text-2xl font-bold text-slate-900 sm:text-3xl">
-            ¡Gracias por tu compra!
+            {{ header.title }}
           </h1>
           <p class="mt-2 text-slate-500">
             Pedido <span class="font-bold text-slate-800">{{ order.orderNumber }}</span> registrado el {{ date(order.createdAt) }}
           </p>
+          <button v-if="order.status === 'PENDING_PAYMENT'" class="btn-primary mt-4" :disabled="paying" @click="pay">
+            Pagar con Mercado Pago
+          </button>
         </div>
 
         <!-- Status banner -->
@@ -124,7 +156,7 @@ const shipmentProgress = computed(() => {
             <component :is="paymentStatus.icon" class="h-8 w-8" />
             <div>
               <p class="font-bold">{{ paymentStatus.label }}</p>
-              <p class="text-sm opacity-80">{{ order.payment?.message || 'Estado del pago' }}</p>
+              <p class="text-sm opacity-80">{{ order.payment?.status === 'PENDING' ? 'Todavía no recibimos el pago.' : order.payment?.message || 'Estado del pago' }}</p>
             </div>
           </div>
           <span class="hidden rounded-full border border-current px-3 py-1 text-sm font-bold sm:block">
@@ -141,7 +173,7 @@ const shipmentProgress = computed(() => {
                   <Truck class="h-5 w-5 text-brand-600" /> Seguimiento del envío
                 </h2>
                 <span class="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-                  {{ order.shipment?.carrier || 'LOGÍSTICA ANDREANI' }}
+                  {{ order.shipment?.carrier || order.shippingOption?.carrierName || 'A confirmar' }}
                 </span>
               </div>
 
@@ -150,10 +182,6 @@ const shipmentProgress = computed(() => {
                   <div>
                     <p class="text-xs text-slate-400">Código de seguimiento</p>
                     <p class="font-mono text-sm font-bold text-slate-900">{{ order.shipment.trackingNumber }}</p>
-                  </div>
-                  <div class="text-right">
-                    <p class="text-xs text-slate-400">Entrega estimada</p>
-                    <p class="text-sm font-bold text-slate-800">{{ date(order.shipment.estimatedDelivery) }}</p>
                   </div>
                 </div>
 
@@ -299,9 +327,6 @@ const shipmentProgress = computed(() => {
                 <p class="text-slate-600">
                   {{ order.shippingOption.carrierName }} —
                   {{ order.shippingOption.serviceDescription || order.shippingOption.service }}
-                </p>
-                <p v-if="order.shippingOption.deliveryEstimate" class="text-xs text-slate-400">
-                  Entrega estimada: {{ order.shippingOption.deliveryEstimate }}
                 </p>
                 <p class="mt-2 text-xs text-slate-500">
                   Tu pedido llega a la dirección de arriba. No tenés que retirarlo en ningún lado.
