@@ -418,6 +418,36 @@ export class MailService {
     );
   }
 
+  /** Aviso a TOROX: entró plata por un pedido ya cancelado y hay que resolverlo. */
+  async sendPaidButCancelledToStore(data: {
+    orderId: string;
+    orderNumber: string;
+    customerName: string;
+    customerEmail: string;
+    customerPhone?: string | null;
+    amount: number;
+  }): Promise<boolean> {
+    const amount = `$${data.amount.toLocaleString('es-AR')}`;
+    const contact = [data.customerName, data.customerEmail, data.customerPhone].filter(Boolean).join(' · ');
+    const lines = [
+      `Entró un pago de ${amount} por el pedido ${data.orderNumber}, que ya estaba cancelado.`,
+      `Comprador: ${contact}`,
+      'Hablá con el comprador. Si todavía lo quiere, que haga la compra de nuevo. En los dos casos, devolvele este pago desde Mercado Pago.',
+    ];
+    return this.sendEmailInternal(
+      this.replyTo || 'toroxseguridad@gmail.com',
+      `Atención: pagaron un pedido cancelado (${data.orderNumber})`,
+      this.renderLayout({
+        preheader: lines[0],
+        heading: 'Pagaron un pedido cancelado',
+        content: lines.map((line) => this.paragraph(this.escapeHtml(line))).join(''),
+      }),
+      lines.join('\n\n'),
+      // Mercado Pago puede avisar varias veces: sale un solo mail.
+      { replyTo: data.customerEmail, idempotencyKey: `pago-cancelado/${data.orderId}` },
+    );
+  }
+
   async sendShipmentStatus(email: string, orderNumber: string, trackingNumber: string): Promise<void> {
     await this.sendEmailInternal(email, `Tu pedido ${orderNumber} fue enviado`, `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">

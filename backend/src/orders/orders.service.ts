@@ -646,8 +646,19 @@ export class OrdersService {
   }
 
   /** Entró plata por un pedido ya cancelado: alguien tiene que resolverlo a mano. */
-  async alertPaidButCancelled(order: { id: string; orderNumber: string; customerName: string }, amount: number) {
+  async alertPaidButCancelled(
+    order: Pick<Order, 'id' | 'orderNumber' | 'customerName' | 'customerEmail' | 'customerPhone'>,
+    amount: number,
+  ) {
     this.logger.error(`Mercado Pago cobró $${amount} por el pedido cancelado ${order.orderNumber}.`);
+    await this.mailService.sendPaidButCancelledToStore({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      customerEmail: order.customerEmail,
+      customerPhone: order.customerPhone,
+      amount,
+    });
     await this.notificationsService.createForAdmins(
       NotificationType.ORDER_STATUS,
       `Pago de un pedido cancelado: ${order.orderNumber}`,
